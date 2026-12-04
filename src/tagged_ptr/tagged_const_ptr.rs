@@ -1,20 +1,17 @@
 //! A pointer that stores extra data in bits that are unused due to alignment.
 
-use std::marker::PhantomData;
-
 /// A pointer that stores extra data.
 pub struct TaggedConstPtr<T> {
-    ptr: usize,
-    _marker: PhantomData<*const T>,
+    ptr: *const T,
 }
 
 impl<T> TaggedConstPtr<T> {
+    /// The max value that can be written into the tag.
+    pub const MAX: usize = align_of::<T>() - 1;
+
     /// Creates a new tagged pointer from a normal one with the tag value set to 0.
-    pub fn new_zero(value: *const T) -> Self {
-        Self {
-            ptr: value as usize,
-            _marker: PhantomData,
-        }
+    pub const fn new_zero(ptr: *const T) -> Self {
+        Self { ptr }
     }
 
     /// Creates a new tagged pointer from a normal one and a tag.
@@ -24,41 +21,32 @@ impl<T> TaggedConstPtr<T> {
         new
     }
 
-    /// The max value that can be written into the tag.
     #[inline]
-    #[must_use]
-    pub const fn max(&self) -> usize {
-        align_of::<T>() - 1
-    }
-
-    #[inline]
-    const fn clean(&self) -> usize {
-        self.ptr & !self.max()
+    fn clean(&self) -> *const T {
+        self.ptr.map_addr(|a| a & !Self::MAX)
     }
 
     /// Gets the original pointer.
     #[inline]
     #[must_use]
-    pub const fn original(&self) -> *const T {
-        self.clean() as *const T
+    pub fn original(&self) -> *const T {
+        self.clean()
     }
 
     /// Sets the value of the tag.
     ///
     /// # Panics
     ///
-    /// Panics if value is higher than `self.max()`.
+    /// Panics if value is higher than `Self::MAX`.
     pub fn set_tag(&mut self, value: usize) {
-        let mask = self.max();
-        assert!(value <= mask, "value > max ({value} > {mask})");
-
-        self.ptr = self.clean() | value;
+        assert!(value <= Self::MAX, "value > max ({value} > {})", Self::MAX);
+        self.ptr = self.clean().map_addr(|a| a | value);
     }
 
     /// Gets the value of the tag.
     #[must_use]
-    pub const fn get_tag(&self) -> usize {
-        self.ptr & self.max()
+    pub fn get_tag(&self) -> usize {
+        self.ptr.addr() & Self::MAX
     }
 }
 
@@ -78,7 +66,7 @@ mod tests {
         assert_eq!(*f, 17);
 
         let mut f = TaggedConstPtr::new_zero(f);
-        assert_eq!(f.max(), 3);
+        assert_eq!(TaggedConstPtr::<u32>::MAX, 3);
 
         assert_eq!(unsafe { *f.original() }, 17);
         assert_eq!(f.get_tag(), 0);

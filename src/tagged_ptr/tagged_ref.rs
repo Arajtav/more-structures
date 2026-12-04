@@ -4,15 +4,18 @@ use std::{marker::PhantomData, ops::Deref};
 
 /// A pointer that stores extra data.
 pub struct TaggedRef<'a, T> {
-    ptr: usize,
+    ptr: *const T,
     _marker: PhantomData<&'a T>,
 }
 
 impl<'a, T> TaggedRef<'a, T> {
+    /// The max value that can be written into the tag.
+    pub const MAX: usize = align_of::<T>() - 1;
+
     /// Creates a new tagged pointer from a normal one with the tag value set to 0.
-    pub fn new_zero(value: &'a T) -> Self {
+    pub const fn new_zero(value: &'a T) -> Self {
         Self {
-            ptr: std::ptr::from_ref::<T>(value) as usize,
+            ptr: std::ptr::from_ref::<T>(value),
             _marker: PhantomData,
         }
     }
@@ -24,16 +27,9 @@ impl<'a, T> TaggedRef<'a, T> {
         new
     }
 
-    /// The max value that can be written into the tag.
     #[inline]
-    #[must_use]
-    pub const fn max(&self) -> usize {
-        align_of::<T>() - 1
-    }
-
-    #[inline]
-    const fn clean(&self) -> usize {
-        self.ptr & !self.max()
+    fn clean(&self) -> *const T {
+        self.ptr.map_addr(|a| a & !Self::MAX)
     }
 
     /// Sets the value of the tag.
@@ -42,16 +38,14 @@ impl<'a, T> TaggedRef<'a, T> {
     ///
     /// Panics if value is higher than `self.max()`.
     pub fn set(&mut self, value: usize) {
-        let mask = self.max();
-        assert!(value <= mask, "value > max ({value} > {mask})");
-
-        self.ptr = self.clean() | value;
+        assert!(value <= Self::MAX, "value > max ({value} > {})", Self::MAX);
+        self.ptr = self.clean().map_addr(|a| a | value);
     }
 
     /// Gets the value of the tag.
     #[must_use]
-    pub const fn get(&self) -> usize {
-        self.ptr & self.max()
+    pub fn get(&self) -> usize {
+        self.ptr.addr() & Self::MAX
     }
 }
 
@@ -61,7 +55,7 @@ impl<T> Deref for TaggedRef<'_, T> {
     fn deref(&self) -> &Self::Target {
         // SAFETY: converting back to a shared reference, PhantomData ensures it is still borrowed.
         // self.clean() returns aligned (original) version of the pointer.
-        unsafe { &*(self.clean() as *const T) }
+        unsafe { self.clean().as_ref_unchecked() }
     }
 }
 
@@ -81,7 +75,7 @@ mod tests {
         assert_eq!(*f, 17);
 
         let mut f = TaggedRef::new_zero(f);
-        assert_eq!(f.max(), 3);
+        assert_eq!(TaggedRef::<u32>::MAX, 3);
 
         assert_eq!(*f, 17);
         assert_eq!(f.get(), 0);
